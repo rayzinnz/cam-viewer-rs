@@ -1,6 +1,6 @@
 use anyhow::{Result, bail};
 use chrono::{DateTime, Local};
-use dvrip_rs::{Authentication, Connection, DVRIPCam, SystemInfo};
+use dvrip_rs::{Authentication, Connection, DVRIPCam, PTZ, PTZCommand, SystemInfo};
 use log::{debug, error};
 
 pub const USER:&str = "admin";
@@ -12,6 +12,7 @@ pub struct CameraInfo {
 	pub serial_no: String,
 	pub ip: String,
 	pub title: String,
+	#[allow(dead_code)]
 	pub time: DateTime<Local>,
 	pub has_ptz: bool,
 }
@@ -100,4 +101,54 @@ pub async fn sync_camera_time(ip: &str) -> Result<()> {
 	let _ = cam.close().await;
 
 	Ok(())
+}
+
+pub async fn ptz_camera_start(ip: &str, direction: PTZCommand) -> () {
+    let mut cam = DVRIPCam::new(ip);
+    if let Err(e) = cam.connect(tokio::time::Duration::from_secs(10)).await {
+		let _ = cam.logout().await;
+		let _ = cam.close().await;
+        error!("Error on cam.connect to {ip}: {e}");
+		return;
+    }
+    if let Err(e) = cam.login(USER, PASSWORD).await {
+		let _ = cam.logout().await;
+		let _ = cam.close().await;
+        error!("Cam {ip} login error: {e}");
+		return;
+    }
+	if let Err(e) = cam.ptz_start(direction, 5).await {
+		let _ = cam.logout().await;
+		let _ = cam.close().await;
+		error!("Cam {ip} ptz_start error: {e}");
+		return;
+	}
+
+	let _ = cam.logout().await;
+	let _ = cam.close().await;
+}
+
+pub async fn ptz_camera_stop(ip: &str, direction: PTZCommand) -> () {
+    let mut cam = DVRIPCam::new(ip);
+    if let Err(e) = cam.connect(tokio::time::Duration::from_secs(10)).await {
+		let _ = cam.logout().await;
+		let _ = cam.close().await;
+        error!("Error on cam.connect to {ip}: {e}");
+		return;
+    }
+    if let Err(e) = cam.login(USER, PASSWORD).await {
+		let _ = cam.logout().await;
+		let _ = cam.close().await;
+        error!("Cam {ip} login error: {e}");
+		return;
+    }
+	if let Err(e) = cam.ptz_stop(direction, 5).await {
+		let _ = cam.logout().await;
+		let _ = cam.close().await;
+		error!("Cam {ip} ptz_start error: {e}");
+		return;
+	}
+
+	let _ = cam.logout().await;
+	let _ = cam.close().await;
 }

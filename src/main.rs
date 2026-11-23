@@ -1,10 +1,13 @@
 use std::sync::Arc;
 
+use dvrip_rs::PTZCommand;
 use hhmmss::Hhmmss;
+use iced::alignment::{Horizontal, Vertical};
 use iced::time::{self, Duration, Instant, seconds};
-use iced::widget::{Container, Stack, column, container, row, stack, text};
+use iced::widget::{Container, Stack, button, column, container, mouse_area, row, stack, text};
 use iced::{Font, Renderer, Theme, color, font, window};
 use iced::{Element, Length, Subscription, Task};
+use iced_fonts::{lucide, LUCIDE_FONT_BYTES};
 use iced_video_player::{Video, VideoPlayer};
 use log::*;
 use url::Url;
@@ -21,6 +24,7 @@ fn main() -> iced::Result {
     iced::application(CamViewer::init, CamViewer::update, CamViewer::view)
         .subscription(CamViewer::subscription)
         .title(CamViewer::title)
+        .font(LUCIDE_FONT_BYTES)
         .run()
 }
 
@@ -30,9 +34,11 @@ struct VideoInfo {
     ip: String,
     url: String,
     title: String,
+    has_ptx: bool,
     last_frame_instant: Instant,
     video: Arc<Option<Video>>,
     empty_slot_text: String,
+    moving_direction: Option<PTZCommand>
 }
 
 impl Default for VideoInfo {
@@ -42,9 +48,11 @@ impl Default for VideoInfo {
             ip: String::new(),
             url: String::new(),
             title: String::new(),
+            has_ptx: true,
             last_frame_instant: Instant::now(),
             video: None.into(),
-            empty_slot_text: String::new(),
+            empty_slot_text: String::from("Starting up..."),
+            moving_direction: None,
         }
     }
 }
@@ -56,12 +64,15 @@ struct CamViewer {
 
 #[derive(Debug, Clone)]
 enum Message {
+    NoneOk(()),
     Tick(()),
     OnNewFrame(Instant, String),
     OnCamError(String, String),
     RedrawRequested(Instant),
     GotCameraInfo(Vec<CameraInfo>),
     CameraConnected(VideoInfo),
+    MovePress(PTZCommand, String),
+    MoveRelease(String),
 }
 
 impl Default for CamViewer {
@@ -72,52 +83,27 @@ impl Default for CamViewer {
             // cam 1, front door
             VideoInfo {
                 serial_no: "769667d01ebf619a".to_string(),
-                ip: String::new(),
-                url: String::new(),
-                title: String::new(),
-                last_frame_instant: Instant::now(),
-                video: None.into(),
-                empty_slot_text: String::from("Starting up..."),
+                ..Default::default()
             },
             // cam 2, driveway
             VideoInfo {
                 serial_no: "d1762ae4470a9485".to_string(),
-                ip: String::new(),
-                url: String::new(),
-                title: String::new(),
-                last_frame_instant: Instant::now(),
-                video: None.into(),
-                empty_slot_text: String::from("Starting up..."),
+                ..Default::default()
             },
             // cam 3, back
             VideoInfo {
                 serial_no: "7f03583068bf0695".to_string(),
-                ip: String::new(),
-                url: String::new(),
-                title: String::new(),
-                last_frame_instant: Instant::now(),
-                video: None.into(),
-                empty_slot_text: String::from("Starting up..."),
+                ..Default::default()
             },
             // cam 4, back high
             VideoInfo {
                 serial_no: "7fb52730db914b51hbr3".to_string(),
-                ip: String::new(),
-                url: String::new(),
-                title: String::new(),
-                last_frame_instant: Instant::now(),
-                video: None.into(),
-                empty_slot_text: String::from("Starting up..."),
+                ..Default::default()
             },
             // cam 5, driveway 2
             VideoInfo {
                 serial_no: "58aa81c77657c7b2".to_string(),
-                ip: String::new(),
-                url: String::new(),
-                title: String::new(),
-                last_frame_instant: Instant::now(),
-                video: None.into(),
-                empty_slot_text: String::from("Starting up..."),
+                ..Default::default()
             },
         ];
 
@@ -142,6 +128,9 @@ impl CamViewer {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::NoneOk(_) => {
+                Task::none()
+            },
             Message::Tick(_) => {
                 //ignore tick if off screen
                 if self.last_redraw_requested.elapsed() > Duration::from_secs(1) {
@@ -153,6 +142,13 @@ impl CamViewer {
                     if mut_video_info.video.is_some() && mut_video_info.last_frame_instant.elapsed() > Duration::from_secs(5) {
                         warn!("{} ({}) at {} has not had a frame update for at least 5 seconds. Disconnecting.", mut_video_info.title, mut_video_info.serial_no, mut_video_info.ip);
                         mut_video_info.video = None.into();
+                    } else {
+                        mut_video_info.empty_slot_text = format!("No video for cam: {}\n{} at {} not seen for {}",
+                            mut_video_info.serial_no,
+                            mut_video_info.title,
+                            mut_video_info.ip,
+                            mut_video_info.last_frame_instant.elapsed().hhmmss()
+                        );
                     }
                 }
                 //check for cameras
@@ -172,12 +168,14 @@ impl CamViewer {
                             mut_video_info.url = url;
                             mut_video_info.ip = camera_info.ip.to_string();
                             mut_video_info.title = camera_info.title.to_string();
+                            mut_video_info.has_ptx = camera_info.has_ptz;
 
                             //now get video, Task per camera for parallel connection
                             tasks.push(Task::perform(connect_camera(mut_video_info.clone()), Message::CameraConnected));
                             
                         } else {
-                            error!("Found camera with serial_no = '{}', but this has not been explicitly defined as a camera.", mut_video_info.serial_no);
+                            //error!("Found camera with serial_no = '{}', but this has not been explicitly defined as a camera.", mut_video_info.serial_no);
+                            error!("Camera defined with serial_no = '{}', but this was not found on the network.", mut_video_info.serial_no);
                         }
                     }
                 }
@@ -203,6 +201,11 @@ impl CamViewer {
                             mut_video_info.last_frame_instant.elapsed().hhmmss()
                         );
                     }
+                    if let Some(move_direction) = mut_video_info.moving_direction {
+                        mut_video_info.moving_direction = None;
+                        let ip = mut_video_info.ip.clone();
+                        return Task::perform(async move { camera::ptz_camera_stop(&ip, move_direction).await }, Message::NoneOk);
+                    }
                 }
 
                 Task::none()
@@ -223,6 +226,30 @@ impl CamViewer {
                 self.last_redraw_requested = now;
                 Task::none()
             },
+            Message::MovePress(move_direction, serial_no) => {
+                debug!("cam {} press move {:?}", serial_no, move_direction);
+                if let Some(mut_video_info) = self.get_mut_video_info_from_serial_no(&serial_no) {
+                    mut_video_info.moving_direction = Some(move_direction.clone());
+                    let ip = mut_video_info.ip.clone();
+                    Task::perform(async move { camera::ptz_camera_start(&ip, move_direction).await }, Message::NoneOk)
+                } else {
+                    Task::none()
+                }
+            },
+            Message::MoveRelease(serial_no) => {
+                debug!("cam {} move release", serial_no);
+                if let Some(mut_video_info) = self.get_mut_video_info_from_serial_no(&serial_no) {
+                    if let Some(move_direction) = mut_video_info.moving_direction {
+                        mut_video_info.moving_direction = None;
+                        let ip = mut_video_info.ip.clone();
+                        Task::perform(async move { camera::ptz_camera_stop(&ip, move_direction).await }, Message::NoneOk)
+                    } else {
+                        Task::none()
+                    }
+                } else {
+                    Task::none()
+                }
+            }
         }
     }
 
@@ -231,19 +258,43 @@ impl CamViewer {
         for video_info in &self.video_infos {
             let video_deref_arc = &*video_info.video;
             if let Some(video) = video_deref_arc {
-                let player = VideoPlayer::new(video)
+                let player: VideoPlayer<'_, Message> = VideoPlayer::new(video)
                     .on_new_frame(Message::OnNewFrame(Instant::now(), video_info.serial_no.clone()))
                     .on_error(|e| Message::OnCamError(video_info.serial_no.clone(), e.to_string()));
-                let player_cont: Container<Message> =             container(player)
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .center_x(Length::Fill)
-                        .center_y(Length::Fill)
-                        .into();
-                player_conts.push((format!("{}\n{}\n{}", video_info.serial_no, video_info.title, video_info.ip), player_cont));
+                let player_cont = container(player).width(Length::Fill).height(Length::Fill).center_x(Length::Fill).center_y(Length::Fill);
+                let player_cont_comp: Container<Message>;
+                if video_info.has_ptx {
+                    player_cont_comp =             container(
+                            column![
+                                mouse_area(button(lucide::arrow_up()))
+                                .on_press(Message::MovePress(PTZCommand::DirectionUp, video_info.serial_no.clone()))
+                                .on_release(Message::MoveRelease(video_info.serial_no.clone())),
+                                row![
+                                    mouse_area(button(lucide::arrow_left()))
+                                    .on_press(Message::MovePress(PTZCommand::DirectionLeft, video_info.serial_no.clone()))
+                                    .on_release(Message::MoveRelease(video_info.serial_no.clone())),
+                                    player_cont,
+                                    mouse_area(button(lucide::arrow_right()))
+                                    .on_press(Message::MovePress(PTZCommand::DirectionRight, video_info.serial_no.clone()))
+                                    .on_release(Message::MoveRelease(video_info.serial_no.clone())),
+                                ].align_y(Vertical::Center),
+                                mouse_area(button(lucide::arrow_down()))
+                                .on_press(Message::MovePress(PTZCommand::DirectionDown, video_info.serial_no.clone()))
+                                .on_release(Message::MoveRelease(video_info.serial_no.clone())),
+                            ].align_x(Horizontal::Center)
+                        )
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .center_x(Length::Fill)
+                            .center_y(Length::Fill)
+                            .into();
+                } else {
+                    player_cont_comp = player_cont;
+                }
+                player_conts.push((format!("{}\n{}\n{}", video_info.serial_no, video_info.title, video_info.ip), player_cont_comp));
             } else {
                 //space filler
-                player_conts.push((format!("{}", video_info.serial_no),
+                player_conts.push((format!("{}\n{}\n{}", video_info.serial_no, video_info.title, video_info.ip),
                     container(text(&video_info.empty_slot_text))
                     .width(Length::Fill)
                     .height(Length::Fill)
@@ -288,8 +339,8 @@ impl CamViewer {
 
     fn subscription(&self) -> Subscription<Message> {
         Subscription::batch(vec![
-            //check every 10 seconds for camera changes
-            time::every(seconds(10)).map(|_| Message::Tick(())),
+            //check every few seconds for camera changes
+            time::every(seconds(4)).map(|_| Message::Tick(())),
 
             window::frames().map(Message::RedrawRequested),
         ])
