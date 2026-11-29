@@ -90,6 +90,11 @@ impl Default for CamViewer {
                 serial_no: "d1762ae4470a9485".to_string(),
                 ..Default::default()
             },
+            // cam 5, driveway 2
+            VideoInfo {
+                serial_no: "58aa81c77657c7b2".to_string(),
+                ..Default::default()
+            },
             // cam 3, back
             VideoInfo {
                 serial_no: "7f03583068bf0695".to_string(),
@@ -98,11 +103,6 @@ impl Default for CamViewer {
             // cam 4, back high
             VideoInfo {
                 serial_no: "7fb52730db914b51hbr3".to_string(),
-                ..Default::default()
-            },
-            // cam 5, driveway 2
-            VideoInfo {
-                serial_no: "58aa81c77657c7b2".to_string(),
                 ..Default::default()
             },
         ];
@@ -305,7 +305,7 @@ impl CamViewer {
             }
         }
         
-        let num_cols = 2;
+        let num_cols = 3;
 
         // Break the vector into chunks of length x (columns)
         let rows = player_conts
