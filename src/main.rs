@@ -19,7 +19,7 @@ mod camera;
 mod network;
 
 fn main() -> iced::Result {
-    helper_lib::setup_logger(LevelFilter::Debug, None, "cam_viewer_rs", "cosmic_text,html5ever,iced,naga,sctk,tracing,wgpu_core,wgpu_hal,winit");
+    helper_lib::setup_logger(LevelFilter::Debug, true, None, "cam_viewer_rs", "cosmic_text,html5ever,iced,naga,sctk,tracing,wgpu_core,wgpu_hal,winit");
 
     iced::application(CamViewer::init, CamViewer::update, CamViewer::view)
         .subscription(CamViewer::subscription)

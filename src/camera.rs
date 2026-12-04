@@ -47,19 +47,7 @@ pub async fn get_camera_info(ip: &str) -> Result<CameraInfo> {
 		bail!("SerialNo not found for cam {ip}")
 	}
 
-	let mut has_ptz = false;
-	let capabilities = cam.get_system_capabilities().await?;
-	if let Some(other_function) = capabilities.get("OtherFunction") {
-		if let Some(other_functions) = other_function.as_object() {
-			// println!("{:?}", other_functions);
-			for ofn in other_functions {
-				if ofn.0.starts_with("SupportPTZ") {
-					has_ptz = true;
-					break;
-				}
-			}
-		}
-	}
+	let has_ptz = cam.has_ptz().await;
 
 	let title: String;
 	if let Ok(title_ok) = cam.get_channel_titles().await {
